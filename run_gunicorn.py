@@ -94,6 +94,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument('--data-dir', help='Data directory for SSL certs and DB')
     parser.add_argument('--cache-dir', help='Cache directory')
     parser.add_argument('--override-port', action='store_true', help='Use hath override port')
+    parser.add_argument('--host', help='Listen address, overriding the host from the H@H client page')
     parser.add_argument('--port', type=int, help='Hath port (default 443 for HTTPS)')
     parser.add_argument('--no-zip', action='store_true', help='Disable ZIP compression for downloaded galleries')
     parser.add_argument('--config-dir', help='Configuration directory')
@@ -226,6 +227,12 @@ def main():
     except FatalStartupError as e:
         logger.error('%s (%s)', e, e.code)
         sys.exit(1)
+
+    if args.host:
+        hath_config.server['host'] = args.host
+        logger.info('Listen host overridden to %s', args.host)
+        from hath.config import save_config_cache
+        save_config_cache()
 
     if config['override_log']:
         log_level = config['log_level'].upper()

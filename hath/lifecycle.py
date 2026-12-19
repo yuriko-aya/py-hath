@@ -21,13 +21,21 @@ def resolve_listen_port(hath_config) -> int:
     return int(hath_config.server.get('port', 5000))
 
 
+def _log_rpc_result(action: str, result) -> None:
+    """Log both the RPC fail code and body. Failures stay visible at WARNING."""
+    message = "%s fail_code=%s body=%s"
+    args = (action, result.fail_code or "", result.body_text or "")
+    if result.ok:
+        logger.info(message, *args)
+    else:
+        logger.warning(message, *args)
+
+
 def notify_client_start() -> bool:
     """Notify the server that the client has started."""
     try:
         result = call_rpc("client_start", timeout=60)
-
-        logger.debug("Server notification sent successfully")
-        logger.debug("Server response: %s", result.body_text or result.fail_code)
+        _log_rpc_result("client_start", result)
         return result.ok
 
     except Exception as e:
@@ -107,10 +115,7 @@ def start_periodic_task():
 
                 logger.info("Sending periodic still_alive notification...")
                 result = call_rpc("still_alive", timeout=10)
-                logger.debug(
-                    "Still_alive notification sent successfully: %s",
-                    result.body_text or result.fail_code,
-                )
+                _log_rpc_result("still_alive", result)
 
                 # Every 540 iterations (approximately every 18 hours), run blacklist cleanup
                 if counter % 540 == 0:
@@ -149,10 +154,7 @@ def notify_client_stop():
 
         if get_config().is_server_ready:
             result = call_rpc("client_stop", timeout=10)
-            logger.debug(
-                "Client_stop notification sent successfully: %s",
-                result.body_text or result.fail_code,
-            )
+            _log_rpc_result("client_stop", result)
         else:
             logger.debug('Server is never ready. Skipping stop notification.')
 
