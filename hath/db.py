@@ -9,7 +9,7 @@ from hath.paths import get_db_path
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _context_local = Local()
 
@@ -83,7 +83,14 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             cache_size INTEGER DEFAULT 0
         );
 
+        CREATE TABLE IF NOT EXISTS local_files (
+            file_id TEXT PRIMARY KEY,
+            size INTEGER DEFAULT 0,
+            last_access TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
         CREATE INDEX IF NOT EXISTS idx_last_access ON cache(last_access);
+        CREATE INDEX IF NOT EXISTS idx_local_last_access ON local_files(last_access);
 
         INSERT OR IGNORE INTO schema_version (version) VALUES (1);
         INSERT OR IGNORE INTO cache_info (cache_count, cache_size) VALUES (0, 0);
@@ -295,6 +302,7 @@ def clean_up_data() -> bool:
             cursor = conn.cursor()
             cursor.execute('DELETE FROM cache')
             cursor.execute('DELETE FROM cache_info')
+            cursor.execute('DELETE FROM local_files')
             rows_deleted = cursor.rowcount
             logger.info(f"Cleaned up {rows_deleted} cache entries")
             return True
@@ -389,6 +397,131 @@ def get_cache_stats() -> dict:
     except Exception as e:
         logger.error(f"Error getting cache stats: {e}")
         return {}
+
+
+def upsert_local_file(file_id: str, size: int) -> bool:
+    """Record or refresh a file in the local hot cache."""
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                INSERT INTO local_files (file_id, size, last_access)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(file_id)
+                DO UPDATE SET size = excluded.size, last_access = CURRENT_TIMESTAMP
+            ''', (file_id, int(size or 0)))
+            return True
+    except Exception as e:
+        logger.error(f"Error upserting local file {file_id}: {e}")
+        return False
+
+
+def touch_local_file(file_id: str) -> bool:
+    """Update last access for a local hot-cache file."""
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                UPDATE local_files
+                SET last_access = CURRENT_TIMESTAMP
+                WHERE file_id = ?
+            ''', (file_id,))
+            return cursor.rowcount > 0
+    except Exception as e:
+        logger.error(f"Error touching local file {file_id}: {e}")
+        return False
+
+
+def remove_local_file(file_id: str) -> bool:
+    """Remove a file from the local hot-cache inventory."""
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('DELETE FROM local_files WHERE file_id = ?', (file_id,))
+            return True
+    except Exception as e:
+        logger.error(f"Error removing local file {file_id}: {e}")
+        return False
+
+
+def remove_local_files_for_range(static_range: str) -> bool:
+    """Remove local inventory rows for a static range prefix."""
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                'DELETE FROM local_files WHERE file_id LIKE ?',
+                (f'{static_range}%',),
+            )
+            return True
+    except Exception as e:
+        logger.error(f"Error removing local files for range {static_range}: {e}")
+        return False
+
+
+def get_local_cache_size() -> int:
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('SELECT COALESCE(SUM(size), 0) FROM local_files')
+            row = cursor.fetchone()
+            return int(row[0] or 0) if row else 0
+    except Exception as e:
+        logger.error(f"Error getting local cache size: {e}")
+        return 0
+
+
+def get_oldest_local_file() -> Optional[Tuple[str, int]]:
+    """Return (file_id, size) for the least recently used local file."""
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                SELECT file_id, size
+                FROM local_files
+                ORDER BY last_access ASC, file_id ASC
+                LIMIT 1
+            ''')
+            row = cursor.fetchone()
+            if row:
+                return row[0], int(row[1] or 0)
+            return None
+    except Exception as e:
+        logger.error(f"Error getting oldest local file: {e}")
+        return None
+
+
+def get_newest_local_file_id() -> Optional[str]:
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                SELECT file_id
+                FROM local_files
+                ORDER BY last_access DESC, file_id DESC
+                LIMIT 1
+            ''')
+            row = cursor.fetchone()
+            return row[0] if row else None
+    except Exception as e:
+        logger.error(f"Error getting newest local file: {e}")
+        return None
+
+
+def replace_local_inventory(entries: List[Tuple[str, int]]) -> bool:
+    """Replace the local hot-cache inventory with the given (file_id, size) rows."""
+    try:
+        with get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('DELETE FROM local_files')
+            cursor.executemany(
+                'INSERT INTO local_files (file_id, size, last_access) VALUES (?, ?, CURRENT_TIMESTAMP)',
+                entries,
+            )
+            return True
+    except Exception as e:
+        logger.error(f"Error replacing local inventory: {e}")
+        return False
 
 
 def cleanup_connections():

@@ -14,7 +14,7 @@ from typing import List, Optional
 
 import psutil
 
-from hath.constants import CLIENT_BUILD
+from hath.constants import CLIENT_BUILD, DEFAULT_LOCAL_CACHE_LIMIT_BYTES
 from hath.rpc_protocol import FatalStartupError, raise_if_fatal_login, rpc_url_path
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,14 @@ class Config:
     trust_x_forwarded_for: bool = False
     download_proxy: str = ""
     rpc_proxy: str = ""
+    s3_endpoint_url: str = ""
+    s3_bucket: str = ""
+    s3_region: str = "us-east-1"
+    s3_prefix: str = ""
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    s3_force_path_style: bool = True
+    local_cache_limit_bytes: int = DEFAULT_LOCAL_CACHE_LIMIT_BYTES
 
     client_id: str = ""
     client_key: str = ""
@@ -60,6 +68,61 @@ class Config:
 
     verify_cache_requested: bool = False
     loaded_mtime: float = 0.0
+
+
+def resolve_s3_access_key(cfg: Optional[Config] = None) -> str:
+    """Return the S3 access key from env first, then config, then settings."""
+    cfg = cfg or current_config()
+    env_value = os.environ.get("HATH_S3_ACCESS_KEY") or os.environ.get("AWS_ACCESS_KEY_ID")
+    if env_value:
+        return env_value
+    if cfg.s3_access_key:
+        return cfg.s3_access_key
+    return _settings_value("s3_access_key", "")
+
+
+def resolve_s3_secret_key(cfg: Optional[Config] = None) -> str:
+    """Return the S3 secret key from env first, then config, then settings."""
+    cfg = cfg or current_config()
+    env_value = os.environ.get("HATH_S3_SECRET_KEY") or os.environ.get("AWS_SECRET_ACCESS_KEY")
+    if env_value:
+        return env_value
+    if cfg.s3_secret_key:
+        return cfg.s3_secret_key
+    return _settings_value("s3_secret_key", "")
+
+
+def _settings_value(name: str, default: str = "") -> str:
+    try:
+        import settings
+        value = getattr(settings, name, default)
+        return value or default
+    except Exception:
+        return default
+
+
+def _apply_s3_fields(cfg: Config, data: dict) -> None:
+    """Copy non-secret S3 settings. Secrets stay in env, Config memory, or settings.py."""
+    cfg.s3_endpoint_url = (data.get("s3_endpoint_url") or cfg.s3_endpoint_url or "").strip()
+    cfg.s3_bucket = (data.get("s3_bucket") or cfg.s3_bucket or "").strip()
+    region = data.get("s3_region")
+    if region:
+        cfg.s3_region = str(region).strip() or "us-east-1"
+    if "s3_prefix" in data:
+        cfg.s3_prefix = data.get("s3_prefix") or ""
+    if "s3_force_path_style" in data:
+        cfg.s3_force_path_style = bool(data.get("s3_force_path_style"))
+    if data.get("s3_access_key"):
+        cfg.s3_access_key = data.get("s3_access_key") or ""
+    if data.get("s3_secret_key"):
+        cfg.s3_secret_key = data.get("s3_secret_key") or ""
+    limit = data.get("local_cache_limit_bytes", cfg.local_cache_limit_bytes)
+    try:
+        cfg.local_cache_limit_bytes = int(limit) if limit is not None else DEFAULT_LOCAL_CACHE_LIMIT_BYTES
+    except (TypeError, ValueError):
+        cfg.local_cache_limit_bytes = DEFAULT_LOCAL_CACHE_LIMIT_BYTES
+    if cfg.local_cache_limit_bytes <= 0:
+        cfg.local_cache_limit_bytes = DEFAULT_LOCAL_CACHE_LIMIT_BYTES
 
 
 def current_config() -> Config:
@@ -121,6 +184,11 @@ def _apply_safe_fields(cfg: Config, data: dict) -> None:
     cfg.client_key = data.get("client_key", cfg.client_key)
     cfg.server_time = data.get("server_time", cfg.server_time)
     cfg.time_difference = data.get("time_difference", cfg.time_difference)
+    if "local_cache_limit_bytes" in data:
+        try:
+            cfg.local_cache_limit_bytes = int(data.get("local_cache_limit_bytes"))
+        except (TypeError, ValueError):
+            pass
 
 
 def _apply_full_file(cfg: Config, data: dict) -> None:
@@ -138,6 +206,7 @@ def _apply_full_file(cfg: Config, data: dict) -> None:
     cfg.trust_x_forwarded_for = data.get("trust_x_forwarded_for", False)
     cfg.download_proxy = data.get("download_proxy") or ""
     cfg.rpc_proxy = data.get("rpc_proxy") or ""
+    _apply_s3_fields(cfg, data)
     _apply_safe_fields(cfg, data)
     cfg.cert_file = os.path.join(cfg.data_dir, "client.crt")
     cfg.key_file = os.path.join(cfg.data_dir, "client.key")
@@ -451,6 +520,12 @@ def save_config_cache() -> bool:
             "trust_x_forwarded_for": cfg.trust_x_forwarded_for,
             "download_proxy": cfg.download_proxy,
             "rpc_proxy": cfg.rpc_proxy,
+            "s3_endpoint_url": cfg.s3_endpoint_url,
+            "s3_bucket": cfg.s3_bucket,
+            "s3_region": cfg.s3_region,
+            "s3_prefix": cfg.s3_prefix,
+            "s3_force_path_style": cfg.s3_force_path_style,
+            "local_cache_limit_bytes": cfg.local_cache_limit_bytes,
         }
 
         with open(cache_file, "w") as f:
@@ -486,6 +561,7 @@ def initialize(base_config) -> bool:
     cfg.trust_x_forwarded_for = base_config.get("trust_x_forwarded_for", False)
     cfg.download_proxy = base_config.get("download_proxy") or ""
     cfg.rpc_proxy = base_config.get("rpc_proxy") or ""
+    _apply_s3_fields(cfg, base_config)
 
     if not read_client_credentials(cfg.data_dir):
         return False

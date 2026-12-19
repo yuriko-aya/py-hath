@@ -17,8 +17,24 @@ zip_downloaded = True
 # data directory for ssl certificates, login file, and database
 data_dir = 'data'
 
-# cache directory to save cached image
+# cache directory for the local hot cache
 cache_dir = 'cache'
+
+# Local hot cache size limit in bytes (default: 10 GiB)
+local_cache_limit_bytes = 10 * 1024 * 1024 * 1024
+
+# S3-compatible durable cache (required)
+# Endpoint examples: https://s3.amazonaws.com  or  http://127.0.0.1:9000
+s3_endpoint_url = ''
+s3_bucket = ''
+s3_region = 'us-east-1'
+s3_prefix = ''
+# Prefer environment variables HATH_S3_ACCESS_KEY / HATH_S3_SECRET_KEY
+# (or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY). Do not commit secrets.
+s3_access_key = ''
+s3_secret_key = ''
+# Path-style addressing is required by MinIO and many S3-compatible stores
+s3_force_path_style = True
 
 # download directory for gallery downloads
 download_dir = 'download'

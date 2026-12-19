@@ -45,6 +45,16 @@ def _build_config(args) -> dict:
         'download_proxy': getattr(settings, 'download_proxy', None),
         'rpc_proxy': getattr(settings, 'rpc_proxy', None),
         'json_logs': getattr(settings, 'json_logs', False),
+        's3_endpoint_url': getattr(settings, 's3_endpoint_url', ''),
+        's3_bucket': getattr(settings, 's3_bucket', ''),
+        's3_region': getattr(settings, 's3_region', 'us-east-1'),
+        's3_prefix': getattr(settings, 's3_prefix', ''),
+        's3_access_key': getattr(settings, 's3_access_key', ''),
+        's3_secret_key': getattr(settings, 's3_secret_key', ''),
+        's3_force_path_style': getattr(settings, 's3_force_path_style', True),
+        'local_cache_limit_bytes': getattr(
+            settings, 'local_cache_limit_bytes', 10 * 1024 * 1024 * 1024
+        ),
     }
 
     if _env_flag('HATH_DEBUG'):
@@ -82,6 +92,27 @@ def _build_config(args) -> dict:
         config['override_log'] = True
     elif config['log_level'] is None:
         config['log_level'] = 'DEBUG'
+
+    env_endpoint = os.environ.get('HATH_S3_ENDPOINT_URL')
+    env_bucket = os.environ.get('HATH_S3_BUCKET')
+    if env_endpoint:
+        config['s3_endpoint_url'] = env_endpoint
+    if env_bucket:
+        config['s3_bucket'] = env_bucket
+
+    # Resolve credentials after settings so validation sees env overrides.
+    config['s3_access_key'] = (
+        os.environ.get('HATH_S3_ACCESS_KEY')
+        or os.environ.get('AWS_ACCESS_KEY_ID')
+        or config.get('s3_access_key')
+        or ''
+    )
+    config['s3_secret_key'] = (
+        os.environ.get('HATH_S3_SECRET_KEY')
+        or os.environ.get('AWS_SECRET_ACCESS_KEY')
+        or config.get('s3_secret_key')
+        or ''
+    )
 
     return config
 
@@ -252,6 +283,12 @@ def main():
         logger.info('Force rescan enabled because server requested verify_cache')
     elif force_rescan:
         logger.info('Force rescan enabled because database is new or empty')
+
+    from hath.object_store import ensure_bucket_reachable
+
+    if not ensure_bucket_reachable():
+        logger.error('S3-compatible cache bucket is not reachable')
+        sys.exit(1)
 
     if not cache_manager.cache_validation(force_rescan=force_rescan):
         logger.error('Cache validation failed')

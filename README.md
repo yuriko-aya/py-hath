@@ -13,7 +13,7 @@ A robust, modular Python implementation of a Hentai@Home client that provides hi
 - **Flask-based Web Server**: High-performance image serving with multi-threaded request handling
 - **SSL/TLS Security**: Full PKCS#12 certificate support with automatic certificate management
 - **SQLite Database**: Persistent cache management with WAL mode for high concurrency
-- **Advanced Caching**: Intelligent cache validation, cleanup, and hash-based organization
+- **Advanced Caching**: S3-compatible durable cache with a 10 GiB local hot cache, validation, and cleanup
 - **Server Communication**: Real-time synchronization with H@H network servers via RPC
 - **Background Task Management**: Automated background processes with proper coordination
 
@@ -23,7 +23,7 @@ A robust, modular Python implementation of a Hentai@Home client that provides hi
 - **Event System**: Centralized event management for coordinated operations
 - **Configuration Singleton**: Thread-safe configuration management across workers
 - **Verification System**: Automated cache integrity verification
-- **Storage Management**: Intelligent storage allocation and cleanup
+- **Storage Management**: Durable objects in S3-compatible storage; local disk limited to 10 GiB
 - **Comprehensive Logging**: Structured logging with rotation and multiple log levels
 - **Production Ready**: Gunicorn integration with proper worker coordination
 - **Proxy Support**: SOCKS and HTTP proxy support for downloads and RPC communication
@@ -37,6 +37,7 @@ A robust, modular Python implementation of a Hentai@Home client that provides hi
 - **Prerequisites**: Valid Hentai@Home client ID and key (will be prompted on first run)
 - **Certificates**: SSL certificates are automatically downloaded from the H@H servers
 - **Network**: Stable internet connection with appropriate firewall configuration
+- **S3-compatible storage**: Endpoint, bucket, and credentials for the durable cache
 
 ## Installation
 
@@ -78,6 +79,7 @@ cryptography>=41.0.0  # SSL/TLS and certificate handling
 gunicorn>=21.2.0      # Production WSGI server (recommended)
 gevent>=25.8.2        # Optional async workers (set worker_class = "gevent" in settings.py)
 psutil>=7.0.0         # System and process utilities
+boto3>=1.34.0         # S3-compatible durable cache
 ```
 
 All dependencies are automatically installed via `pip install -r requirements.txt`.
@@ -98,7 +100,8 @@ The application lives in the `hath` package. Process entry points stay at the re
 
 - **`hath/http/`**: Flask application, `/h/` file serving, `/servercmd`, and status proxies
 - **`hath/lifecycle.py`**: Client start, still-alive, shutdown, and Gunicorn reload
-- **`hath/cache.py`**: Cache fetch, streaming, and cleanup
+- **`hath/cache.py`**: Cache fetch, streaming, S3 promote, and cleanup
+- **`hath/object_store.py`**: S3-compatible durable cache client
 - **`hath/config.py`**: Config dataclass singleton and `config.json` load/save
 - **`hath/db.py`**: SQLite database operations with connection pooling
 - **`hath/download.py`**: Gallery download management with automatic ZIP compression
@@ -160,8 +163,19 @@ zip_downloaded = True
 
 # Directory paths
 data_dir = 'data'      # SSL certificates, login file, database
-cache_dir = 'cache'    # Cached image storage
+cache_dir = 'cache'    # Local hot-cache storage
 log_dir = 'log'        # Application logs
+
+# Local hot cache size limit in bytes (default: 10 GiB)
+local_cache_limit_bytes = 10 * 1024 * 1024 * 1024
+
+# S3-compatible durable cache (required)
+s3_endpoint_url = 'http://127.0.0.1:9000'
+s3_bucket = 'hath-cache'
+s3_region = 'us-east-1'
+s3_prefix = ''
+s3_force_path_style = True
+# Prefer HATH_S3_ACCESS_KEY / HATH_S3_SECRET_KEY for secrets
 
 # Optional overrides (uncomment to use)
 # log_level = 'DEBUG'   # Override log level
@@ -213,6 +227,10 @@ tail -f log/hath_errors.log
 ```bash
 export FLASK_ENV=production  # For production deployment
 export HATH_DEBUG=1         # Enable debug logging (wired in run_gunicorn.py)
+export HATH_S3_ACCESS_KEY=...
+export HATH_S3_SECRET_KEY=...
+# Optional: HATH_S3_ENDPOINT_URL, HATH_S3_BUCKET
+# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are also accepted
 ```
 
 ### Proxy Configuration
@@ -240,6 +258,7 @@ py-hath/
 ├── hath/
 │   ├── http/                # Flask app, /h/, /servercmd, and status routes
 │   ├── cache.py             # Cache operations and file management
+│   ├── object_store.py      # S3-compatible durable cache
 │   ├── certs.py             # PKCS#12 download and PEM conversion
 │   ├── config.py            # Config singleton and config.json
 │   ├── db.py                # SQLite database operations
@@ -473,7 +492,8 @@ The application follows a modular architecture with clear separation of concerns
 
 ### Package Modules
 - **`hath/lifecycle.py`**: Coordinates background tasks, shutdown, and Gunicorn reload
-- **`hath/cache.py`**: Handles cache operations, file management, and cleanup
+- **`hath/cache.py`**: Handles cache operations, S3 promote, file management, and cleanup
+- **`hath/object_store.py`**: S3-compatible durable cache put/get/list/delete
 - **`hath/download.py`**: Manages gallery downloads, ZIP compression, and queue processing
 - **`hath/logging.py`**: Logging configuration with file output and structured logs
 - **`hath/rpc.py`**: Server communication, RPC calls, and protocol handling

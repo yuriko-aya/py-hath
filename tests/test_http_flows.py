@@ -39,14 +39,19 @@ def test_cache_hit_updates_last_access(tmp_path):
     stamp = _keystamp("secret", FILE_ID)
     url = f"/h/{FILE_ID}/keystamp={stamp};fileindex=1;xres=org/page.jpg"
     with patch("hath.http.files.db.update_last_access") as update_last_access, patch(
+        "hath.http.files.db.touch_local_file", return_value=True
+    ), patch(
         "hath.http.files.cache.fetch_remote_file"
-    ) as fetch_remote:
+    ) as fetch_remote, patch(
+        "hath.http.files.cache.promote_from_object_store"
+    ) as promote:
         response = app.test_client().get(url)
 
     assert response.status_code == 200
     assert response.data == b"cached-image"
     update_last_access.assert_called_once_with(FILE_ID[:4])
     fetch_remote.assert_not_called()
+    promote.assert_not_called()
 
 
 def test_cache_miss_streams_remote_file(tmp_path):
@@ -57,7 +62,9 @@ def test_cache_miss_streams_remote_file(tmp_path):
     stamp = _keystamp("secret", FILE_ID)
     url = f"/h/{FILE_ID}/keystamp={stamp};fileindex=9;xres=org/page.jpg"
 
-    with patch("hath.http.files.cache.fetch_remote_file", return_value=(True, remote)) as fetch_remote, patch(
+    with patch("hath.http.files.cache.promote_from_object_store", return_value=False), patch(
+        "hath.http.files.cache.fetch_remote_file", return_value=(True, remote)
+    ) as fetch_remote, patch(
         "hath.cache._record_cached_file", return_value=True
     ):
         response = app.test_client().get(url)

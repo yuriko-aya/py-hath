@@ -9,7 +9,27 @@ def test_validate_startup_config_ok():
         'cache_dir': 'cache',
         'log_dir': 'log',
         'config_dir': 'config',
+        's3_endpoint_url': 'http://127.0.0.1:9000',
+        's3_bucket': 'hath-cache',
+        's3_access_key': 'access',
+        's3_secret_key': 'secret',
+        's3_region': 'us-east-1',
+        'local_cache_limit_bytes': 10 * 1024 * 1024 * 1024,
     }) == []
+
+
+def test_validate_startup_config_requires_s3():
+    errors = validate_startup_config({
+        'workers': 4,
+        'data_dir': 'data',
+        'cache_dir': 'cache',
+        'log_dir': 'log',
+        'config_dir': 'config',
+    })
+    assert any('s3_endpoint_url' in e for e in errors)
+    assert any('s3_bucket' in e for e in errors)
+    assert any('s3_access_key' in e for e in errors)
+    assert any('s3_secret_key' in e for e in errors)
 
 
 def test_validate_startup_config_bad_workers():

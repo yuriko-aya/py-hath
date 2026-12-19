@@ -36,14 +36,18 @@ sequenceDiagram
 
     Client->>Files: GET /h/{file_id}/...
     Files->>VM: verify keystamp
-    alt file on disk and valid
+    alt file on local hot cache
         Files->>DB: update_last_access
+        Files-->>Client: send_file (stream)
+    else object in S3
+        Files->>Cache: promote_from_object_store
+        Cache->>Cache: download from S3 into local hot cache
         Files-->>Client: send_file (stream)
     else miss or corrupt
         Files->>Cache: fetch_remote_file
         Cache->>RPC: srfetch
         Cache->>Cache: download from mirror URL
-        Files-->>Client: generate_and_cache (stream + write)
+        Files-->>Client: generate_and_cache (stream + write local + upload S3)
     end
 ```
 
@@ -79,6 +83,7 @@ sequenceDiagram
 - **Gunicorn workers**: `hath.http.app.create_app()` loads cached JSON via `load_from_config_file()`
 - **Hot reload**: a newer `config.json` reloads throttle, disk limits, RPC IPs, static ranges, and credentials into the existing process. Log level follows `disable_logging` or the local override. Listen port, data directories, and certificate paths stay as they were at process start. `refresh_settings` writes the file and does not restart Gunicorn
 - **Paths**: `settings.py` → `initialize()` → `Config` → `hath.paths` helpers
+- **Durable cache**: S3-compatible storage is required. Local disk is a hot cache capped at `local_cache_limit_bytes` (default 10 GiB). Secrets stay in environment variables or `settings.py`, not in `config/config.json`
 
 ## Metrics aggregation
 

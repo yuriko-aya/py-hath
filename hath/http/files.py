@@ -111,18 +111,25 @@ def serve_file(file_id: str, additional: str, filename: str):
     file_path = cache_file_path(file_id)
     content_type = _content_type_for(filename, file_id)
 
+    if os.path.exists(file_path) and os.path.isdir(file_path):
+        shutil.rmtree(file_path)
+
     if not os.path.exists(file_path) or not os.path.isfile(file_path):
-        logger.debug(f"File not found locally: {file_path}, attempting remote fetch...")
-        if os.path.exists(file_path) and os.path.isdir(file_path):
-            shutil.rmtree(file_path)
-        return _fetch_and_serve_remote(
-            file_path, file_id, fileindex, xres, static_name, filename,
-        )
+        logger.debug(f"File not found locally: {file_path}, checking S3 durable cache...")
+        if cache.promote_from_object_store(file_path, file_id):
+            logger.debug(f"Promoted {file_id} from S3 into the local hot cache")
+        else:
+            logger.debug(f"File not found in S3: {file_id}, attempting remote fetch...")
+            return _fetch_and_serve_remote(
+                file_path, file_id, fileindex, xres, static_name, filename,
+            )
 
     try:
         file_size = Path(file_path).stat().st_size
         logger.info(f"Serving {file_size / 1024:.2f} kB file: {file_path} as {content_type}")
         db.update_last_access(static_name)
+        if not db.touch_local_file(file_id):
+            db.upsert_local_file(file_id, file_size)
         record_cache_hit(file_size)
         return send_file(
             file_path,

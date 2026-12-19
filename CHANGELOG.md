@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- S3-compatible durable cache via `hath/object_store.py`
+- Local hot cache capped at 10 GiB with per-file LRU eviction
+- Required S3 settings, environment credential overrides, and startup bucket check
+
+### Changed
+- `/h/` serves local files, then promotes from S3, then fetches from the H@H origin
+- Cache validation, blacklist, and static-range deletes operate on S3 inventory
+
 ## 0.4.0
 
 ### Fixed

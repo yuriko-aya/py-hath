@@ -22,6 +22,8 @@ def test_verify_file_integrity_fails(tmp_path):
 def test_record_cached_file_rejects_corrupt_file(tmp_path, monkeypatch):
     monkeypatch.setattr(cache_manager.db, 'update_last_access', MagicMock())
     monkeypatch.setattr(cache_manager.db, 'update_file_size', MagicMock())
+    monkeypatch.setattr(cache_manager.db, 'remove_local_file', MagicMock())
+    monkeypatch.setattr(cache_manager.object_store, 'upload_file', MagicMock())
 
     file_path = tmp_path / "corrupt"
     file_path.write_bytes(b"bad data")
@@ -30,6 +32,7 @@ def test_record_cached_file_rejects_corrupt_file(tmp_path, monkeypatch):
     assert cache_manager._record_cached_file(str(file_path), file_id) is False
     assert not file_path.exists()
     cache_manager.db.update_last_access.assert_not_called()
+    cache_manager.object_store.upload_file.assert_not_called()
 
 
 def test_generate_and_cache_verifies_after_write(tmp_path, monkeypatch):

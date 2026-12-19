@@ -64,5 +64,41 @@ def validate_startup_config(config: dict[str, Any]) -> list[str]:
 
     errors.extend(validate_proxy_url(config.get("download_proxy"), "download_proxy"))
     errors.extend(validate_proxy_url(config.get("rpc_proxy"), "rpc_proxy"))
+    errors.extend(validate_s3_config(config))
+
+    local_limit = config.get("local_cache_limit_bytes")
+    if local_limit is not None:
+        if not isinstance(local_limit, int) or local_limit <= 0:
+            errors.append("local_cache_limit_bytes must be a positive integer")
+
+    return errors
+
+
+def validate_s3_config(config: dict[str, Any]) -> list[str]:
+    """S3-compatible durable cache settings are required."""
+    errors: list[str] = []
+
+    endpoint = (config.get("s3_endpoint_url") or "").strip()
+    if not endpoint:
+        errors.append("s3_endpoint_url is required")
+    else:
+        parsed = urlparse(endpoint)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            errors.append("s3_endpoint_url must be an http or https URL")
+
+    bucket = (config.get("s3_bucket") or "").strip()
+    if not bucket:
+        errors.append("s3_bucket is required")
+
+    access_key = (config.get("s3_access_key") or "").strip()
+    secret_key = (config.get("s3_secret_key") or "").strip()
+    if not access_key:
+        errors.append("s3_access_key is required (settings or HATH_S3_ACCESS_KEY / AWS_ACCESS_KEY_ID)")
+    if not secret_key:
+        errors.append("s3_secret_key is required (settings or HATH_S3_SECRET_KEY / AWS_SECRET_ACCESS_KEY)")
+
+    region = config.get("s3_region")
+    if region is not None and (not isinstance(region, str) or not region.strip()):
+        errors.append("s3_region must be a non-empty string")
 
     return errors
