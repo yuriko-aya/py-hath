@@ -49,6 +49,55 @@ def test_cache_hit_updates_last_access(tmp_path):
     fetch_remote.assert_not_called()
 
 
+def test_cache_hit_with_relative_cache_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _ready_config(cache_dir="cache")
+    file_path = cache_file_path(FILE_ID)
+    import os
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+    with open(file_path, "wb") as f:
+        f.write(b"cached-image")
+
+    stamp = _keystamp("secret", FILE_ID)
+    url = f"/h/{FILE_ID}/keystamp={stamp};fileindex=1;xres=org/page.jpg"
+    with patch("hath.http.files.db.update_last_access"), patch(
+        "hath.http.files.cache.fetch_remote_file"
+    ) as fetch_remote:
+        response = app.test_client().get(url)
+
+    assert response.status_code == 200
+    assert response.data == b"cached-image"
+    fetch_remote.assert_not_called()
+
+
+def test_missing_local_file_falls_back_to_origin(tmp_path):
+    _ready_config(cache_dir=str(tmp_path))
+    file_path = cache_file_path(FILE_ID)
+    import os
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+    with open(file_path, "wb") as f:
+        f.write(b"cached-image")
+
+    remote = MagicMock()
+    remote.headers = {"Content-Length": "5"}
+    remote.iter_content.return_value = [b"hello"]
+    stamp = _keystamp("secret", FILE_ID)
+    url = f"/h/{FILE_ID}/keystamp={stamp};fileindex=9;xres=org/page.jpg"
+
+    with patch("hath.http.files.db.update_last_access"), patch(
+        "hath.http.files.send_file", side_effect=FileNotFoundError(file_path)
+    ), patch(
+        "hath.http.files.cache.fetch_remote_file", return_value=(True, remote)
+    ) as fetch_remote, patch(
+        "hath.cache._record_cached_file", return_value=True
+    ):
+        response = app.test_client().get(url)
+
+    assert response.status_code == 200
+    assert response.data == b"hello"
+    fetch_remote.assert_called_once_with("9", "org", FILE_ID)
+
+
 def test_cache_miss_streams_remote_file(tmp_path):
     _ready_config(cache_dir=str(tmp_path))
     remote = MagicMock()

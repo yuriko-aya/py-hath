@@ -32,6 +32,20 @@ def _response_headers() -> dict:
     return {'Cache-Control': 'public, max-age=31536000'}
 
 
+def _serve_local_file(file_path: str, file_id: str, static_name: str, content_type: str):
+    """Serve a file from the local cache. Raises FileNotFoundError if it is gone."""
+    file_size = Path(file_path).stat().st_size
+    logger.info(f"Serving {file_size / 1024:.2f} kB file: {file_path} as {content_type}")
+    db.update_last_access(static_name)
+    record_cache_hit(file_size)
+    return send_file(
+        file_path,
+        mimetype=content_type,
+        conditional=True,
+        max_age=31536000,
+    )
+
+
 def _fetch_and_serve_remote(file_path: str, file_id: str, fileindex: str, xres: str,
                             static_name: str, filename: str, *, info_log: bool = False):
     """Download missing or invalid cache file and stream to client while caching."""
@@ -111,25 +125,19 @@ def serve_file(file_id: str, additional: str, filename: str):
     file_path = cache_file_path(file_id)
     content_type = _content_type_for(filename, file_id)
 
-    if not os.path.exists(file_path) or not os.path.isfile(file_path):
-        logger.debug(f"File not found locally: {file_path}, attempting remote fetch...")
-        if os.path.exists(file_path) and os.path.isdir(file_path):
-            shutil.rmtree(file_path)
-        return _fetch_and_serve_remote(
-            file_path, file_id, fileindex, xres, static_name, filename,
-        )
+    if os.path.exists(file_path) and os.path.isdir(file_path):
+        shutil.rmtree(file_path)
 
-    try:
-        file_size = Path(file_path).stat().st_size
-        logger.info(f"Serving {file_size / 1024:.2f} kB file: {file_path} as {content_type}")
-        db.update_last_access(static_name)
-        record_cache_hit(file_size)
-        return send_file(
-            file_path,
-            mimetype=content_type,
-            conditional=True,
-            max_age=31536000,
-        )
-    except Exception as e:
-        logger.error(f"Error serving file {file_path}: {e}")
-        return 'File serving failed', 500, {'Content-Type': 'text/plain'}
+    if os.path.isfile(file_path):
+        try:
+            return _serve_local_file(file_path, file_id, static_name, content_type)
+        except FileNotFoundError:
+            logger.warning(f"Local cache file disappeared before serving: {file_path}")
+        except Exception as e:
+            logger.error(f"Error serving file {file_path}: {e}")
+            return 'File serving failed', 500, {'Content-Type': 'text/plain'}
+
+    logger.debug(f"File not found locally: {file_path}, attempting remote fetch...")
+    return _fetch_and_serve_remote(
+        file_path, file_id, fileindex, xres, static_name, filename,
+    )

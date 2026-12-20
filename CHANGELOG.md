@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `--host` overrides the listen address from the H@H client page
+
+### Fixed
+- `client_start`, `still_alive`, and `client_stop` log the RPC fail code and body
+- `/h/` cache hits resolve the local cache path absolutely so Flask `send_file()` does not look under the package directory
+- A local cache file that disappears before serving is fetched from the H@H origin instead of returning HTTP 500
+
 ## 0.4.0
 
 ### Fixed

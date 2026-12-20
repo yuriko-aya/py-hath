@@ -15,7 +15,7 @@ def get_data_dir() -> str:
 
 
 def get_cache_dir() -> str:
-    return _cfg().cache_dir or "cache"
+    return os.path.abspath(_cfg().cache_dir or "cache")
 
 
 def get_download_dir() -> str:
