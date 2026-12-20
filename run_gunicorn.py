@@ -10,10 +10,10 @@ import subprocess
 import sys
 from typing import Optional
 
-import config_manager
-import db_manager as db
-import log_manager
 import settings
+from hath import db
+from hath.config import get_config, initialize
+from hath.logging import set_file_log_level, setup_file_logging
 from hath.metrics import flush_metrics, start_metrics_flusher
 from hath.paths import get_cache_dir, get_cert_path, get_key_path
 from hath.rpc_protocol import FatalStartupError
@@ -94,6 +94,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument('--data-dir', help='Data directory for SSL certs and DB')
     parser.add_argument('--cache-dir', help='Cache directory')
     parser.add_argument('--override-port', action='store_true', help='Use hath override port')
+    parser.add_argument('--host', help='Listen address, overriding the host from the H@H client page')
     parser.add_argument('--port', type=int, help='Hath port (default 443 for HTTPS)')
     parser.add_argument('--no-zip', action='store_true', help='Disable ZIP compression for downloaded galleries')
     parser.add_argument('--config-dir', help='Configuration directory')
@@ -119,7 +120,7 @@ def _log_startup_disk(hath_config, logger) -> None:
     try:
         cache_dir = get_cache_dir()
         usage = shutil.disk_usage(cache_dir)
-        limit = int(hath_config.config.get('disklimit_bytes') or 0)
+        limit = int(hath_config.server.get('disklimit_bytes') or 0)
         cache_size = db.get_cache_size() or 0
         gib = 1073741824
         if limit:
@@ -140,7 +141,7 @@ def _log_startup_disk(hath_config, logger) -> None:
 
 def _validate_runtime_config(hath_config, config, logger) -> bool:
     """Verify host, port, and SSL files before starting or after init-only runs."""
-    flask_config = hath_config.config
+    flask_config = hath_config.server
     host = flask_config.get('host')
     port = config['hath_port'] if config['override_port'] else flask_config.get('port')
 
@@ -213,19 +214,25 @@ def main():
     os.makedirs(config['download_dir'], exist_ok=True)
     os.makedirs(config['config_dir'], exist_ok=True)
 
-    log_manager.setup_file_logging(config['log_dir'], json_logs=config['json_logs'])
+    setup_file_logging(config['log_dir'], json_logs=config['json_logs'])
     logger = logging.getLogger(__name__)
     logger.info('Initializing Hentai@Home client for Gunicorn deployment...')
 
-    hath_config = config_manager.Config()
+    hath_config = get_config()
 
     try:
-        if not config_manager.initialize(config):
+        if not initialize(config):
             logger.error('Failed to initialize configuration')
             sys.exit(1)
     except FatalStartupError as e:
         logger.error('%s (%s)', e, e.code)
         sys.exit(1)
+
+    if args.host:
+        hath_config.server['host'] = args.host
+        logger.info('Listen host overridden to %s', args.host)
+        from hath.config import save_config_cache
+        save_config_cache()
 
     if config['override_log']:
         log_level = config['log_level'].upper()
@@ -235,16 +242,16 @@ def main():
             sys.exit(1)
         logger.info(f'Log level overridden to {log_level}')
         logging.getLogger().setLevel(numeric_level)
-        log_manager.set_file_log_level(numeric_level)
-    elif hath_config.config.get('disable_logging', False):
+        set_file_log_level(numeric_level)
+    elif hath_config.server.get('disable_logging', False):
         logger.info('Setting log level to WARNING as per configuration')
         logging.getLogger().setLevel(logging.WARNING)
-        log_manager.set_file_log_level(logging.WARNING)
+        set_file_log_level(logging.WARNING)
 
-    import cache_manager
+    from hath import cache as cache_manager
 
     missing_db = db.initialize_database()
-    verify_cache = config_manager.Config.verify_cache_requested
+    verify_cache = get_config().verify_cache_requested
     force_rescan = args.force_rescan or missing_db or verify_cache
     if force_rescan and args.force_rescan:
         logger.info('Force rescan requested via --force-rescan')
@@ -266,17 +273,17 @@ def main():
         logger.info('Initialization complete (--stop-after-init); exiting without starting server')
         sys.exit(0)
 
-    import background_manager
+    from hath import lifecycle
 
     stats_proc = _start_stats_process(config['config_dir'], logger)
     start_metrics_flusher(include_gauges=True)
 
-    background_manager.setup_shutdown_handlers()
-    background_manager.start_background_task()
+    lifecycle.setup_shutdown_handlers()
+    lifecycle.start_background_task()
 
     logger.info('Configuration initialized successfully')
 
-    flask_config = hath_config.config
+    flask_config = hath_config.server
     host = flask_config['host']
     port = config['hath_port'] if config['override_port'] else flask_config['port']
 

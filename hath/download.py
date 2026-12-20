@@ -37,12 +37,12 @@ import threading
 import time
 from pathlib import Path
 
-import config_manager
-import rpc_manager
 import settings
+from hath.config import get_config, rpc_path
 from hath.http_client import get
 from hath.metrics import record_download_completed, set_download_status
 from hath.paths import get_download_dir
+from hath.rpc import _make_rpc_request, call_rpc
 from hath.rpc_protocol import (
     DLHASH_RE,
     contained_gallery_path,
@@ -80,7 +80,7 @@ def get_queue(downloaded: bool = False, gid: int = 0, minxres: str = '') -> str:
         >>> metadata = get_queue()  # Get next download
         >>> get_queue(downloaded=True, gid=12345, minxres='1280')  # Mark as downloaded
     """
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     act = 'fetchqueue'
 
     if not hath_config:
@@ -91,8 +91,8 @@ def get_queue(downloaded: bool = False, gid: int = 0, minxres: str = '') -> str:
         add = f'{gid};{minxres}'
     else:
         add = ''
-    url_path = config_manager.rpc_path(act, add, endpoint="dl")
-    response = rpc_manager._make_rpc_request(url_path, timeout=10)
+    url_path = rpc_path(act, add, endpoint="dl")
+    response = _make_rpc_request(url_path, timeout=10)
     return response.text.strip()
 
 def parse_metadata(metadata: str) -> tuple[bool, dict, str]:
@@ -228,7 +228,7 @@ def parse_metadata(metadata: str) -> tuple[bool, dict, str]:
             })
         else:
             gallery_txt += '\n' + metadata_line
-    client_key = getattr(config_manager.Config, 'client_key', '') or ''
+    client_key = get_config().client_key or ''
     checked_hash = gallery_list_hash(client_key, filelist_lines)
     if not dlhash or checked_hash != dlhash:
         logger.warning(
@@ -267,7 +267,7 @@ def verify_and_save(file_sha1: str, link: str, file_path: str) -> bool:
         >>> url = "https://example.com/files/abc123-456789-image.jpg"
         >>> success = verify_and_save(hash_val, url, "/downloads/image.jpg")
     """
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     proxies = {}
     if hath_config.download_proxy:
         proxies.update({
@@ -356,7 +356,7 @@ def start_download(gallery_info: dict, gallery_txt: str, dir_path: str) -> bool:
         >>> gallery_info = {'gid': 12345, 'files': [...], ...}
         >>> success = start_download(gallery_info, info_text, "/downloads/gallery")
     """
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     if not hath_config:
         logger.error('HathConfig is not properly initialized for fetching download queue')
         return False
@@ -386,7 +386,7 @@ def start_download(gallery_info: dict, gallery_txt: str, dir_path: str) -> bool:
             # Assume non-zero files are valid image files
             logger.debug(f'File already exists and is valid: {file_path}')
             continue
-        result = rpc_manager.call_rpc(act, add, timeout=30)
+        result = call_rpc(act, add, timeout=30)
         logger.debug(
             'Received download URL response for GID: %s page: %s index: %s: %s',
             gid,
@@ -444,7 +444,7 @@ def start_download(gallery_info: dict, gallery_txt: str, dir_path: str) -> bool:
         logger.debug('ZIP compression disabled in settings')
         return True
     subprocess.Popen(
-        [python_exe, 'zip_compressor.py', dir_path],
+        [python_exe, '-m', 'hath.zip_compressor', dir_path],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True
@@ -486,7 +486,7 @@ def initialize_download_manager():
         >>> thread = threading.Thread(target=initialize_download_manager, daemon=True)
         >>> thread.start()
     """
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     download_dir = get_download_dir()
     set_download_status(active=True, last_error='')
     try:

@@ -6,11 +6,11 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import config_manager
-import db_manager as db
-import rpc_manager
+from hath import db
+from hath.config import get_config
 from hath.http_client import get
 from hath.paths import cache_file_path, cache_range_dir, get_cache_dir
+from hath.rpc import call_rpc
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ def delete_static_range(static_range: str):
 def cache_validation(force_rescan=False):
     """Validate the cache state before notifying the server."""
     logger.info("Starting cache validation...")
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     if not hath_config or not hath_config.client_id or not hath_config.client_key:
         logger.error("Configuration not available for cache validation")
         return False
@@ -119,7 +119,7 @@ def cache_validation(force_rescan=False):
 def blacklist_process(timespan: int):
     logger.debug(f"Processing blacklist for timespan: {timespan}")
     # Check hath_config before using it
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     if not hath_config or not getattr(hath_config, 'client_id', None) or not getattr(hath_config, 'client_key', None):
         logger.error("Missing hath_config, client_id or client_key for remote fetch")
         return False, None
@@ -128,7 +128,7 @@ def blacklist_process(timespan: int):
     if not hath_config or not hath_config.client_id or not hath_config.client_key:
         logger.error("Missing client_id or client_key for remote fetch")
         return False, None
-    result = rpc_manager.call_rpc("get_blacklist", add, timeout=20)
+    result = call_rpc("get_blacklist", add, timeout=20)
     delete_count = 0
     if result.ok:
         logger.debug('Receive blacklist response (%s lines)', len(result.body_lines))
@@ -194,7 +194,7 @@ def _record_cached_file(file_path: str, file_id: str, file_size: int = 0) -> boo
 def fetch_remote_file(fileindex: str, xres: str, file_id: str):
     try:
         # Check hath_config before using it
-        hath_config = config_manager.Config()
+        hath_config = get_config()
         if not hath_config or not getattr(hath_config, 'client_id', None) or not getattr(hath_config, 'client_key', None):
             logger.error("Missing hath_config, client_id or client_key for remote fetch")
             return False, None
@@ -204,7 +204,7 @@ def fetch_remote_file(fileindex: str, xres: str, file_id: str):
             logger.error("Missing client_id or client_key for remote fetch")
             return False, None
         logger.debug("Fetching file location via RPC srfetch")
-        result = rpc_manager.call_rpc("srfetch", add, timeout=20)
+        result = call_rpc("srfetch", add, timeout=20)
         urls = []
         if result.ok:
             for line in result.body_lines:
@@ -240,13 +240,13 @@ def fetch_remote_file(fileindex: str, xres: str, file_id: str):
         return False, None
 
 def get_throttled_speed():
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     chunk_size = 8192
     if not hath_config:
         logger.error("hath_config not available for throttled speed calculation")
         return 0
 
-    config_throttled_bytes = hath_config.config.get('throttle_bytes')
+    config_throttled_bytes = hath_config.server.get('throttle_bytes')
     try:
         speed = int(config_throttled_bytes) if config_throttled_bytes is not None else 0
     except (ValueError, TypeError):
@@ -310,13 +310,13 @@ def prune_cache():
 
 def check_cache_size():
     """Check the current cache size and log it."""
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     if not hath_config:
         logger.error("hath_config not available for cache size check")
         return
 
     current_cache_size = db.get_cache_size()
-    cache_size_limit  = hath_config.config.get('disklimit_bytes')
+    cache_size_limit  = hath_config.server.get('disklimit_bytes')
 
     try:
         max_cache_size = int(cache_size_limit) if cache_size_limit is not None else 0

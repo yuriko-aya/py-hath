@@ -7,22 +7,35 @@ import sys
 import threading
 import time
 
-import cache_manager
-import config_manager
-import db_manager as db
-import rpc_manager
-import storage_manager
+from hath import cache, db, storage
+from hath.config import get_config, remove_config
+from hath.rpc import call_rpc
 
 logger = logging.getLogger(__name__)
 
+
+def resolve_listen_port(hath_config) -> int:
+    """Port Gunicorn binds: CLI/settings override, otherwise the server-assigned port."""
+    if hath_config.override_port:
+        return int(hath_config.hath_port)
+    return int(hath_config.server.get('port', 5000))
+
+
+def _log_rpc_result(action: str, result) -> None:
+    """Log both the RPC fail code and body. Failures stay visible at WARNING."""
+    message = "%s fail_code=%s body=%s"
+    args = (action, result.fail_code or "", result.body_text or "")
+    if result.ok:
+        logger.info(message, *args)
+    else:
+        logger.warning(message, *args)
+
+
 def notify_client_start() -> bool:
     """Notify the server that the client has started."""
-    hath_config = config_manager.Config()
     try:
-        result = rpc_manager.call_rpc("client_start", timeout=60)
-
-        logger.debug("Server notification sent successfully")
-        logger.debug("Server response: %s", result.body_text or result.fail_code)
+        result = call_rpc("client_start", timeout=60)
+        _log_rpc_result("client_start", result)
         return result.ok
 
     except Exception as e:
@@ -32,7 +45,7 @@ def notify_client_start() -> bool:
 
 def start_background_task():
     """Notify the server that the client has started - runs in background thread."""
-    hath_config = config_manager.Config()
+    hath_config = get_config()
 
     def wait_for_server_and_notify():
         # Wait for Flask server to be ready by checking if port is listening
@@ -43,8 +56,8 @@ def start_background_task():
             logger.error("hath_config not available for notification")
             return
 
-        host = hath_config.config.get('host', '0.0.0.0')
-        port = int(hath_config.config.get('port', 5000))
+        host = hath_config.server.get('host', '0.0.0.0')
+        port = resolve_listen_port(hath_config)
 
         # Convert 0.0.0.0 to localhost for local checking
         check_host = 'localhost' if host == '0.0.0.0' else host
@@ -62,8 +75,8 @@ def start_background_task():
                     logger.debug("Server is ready, sending startup notification...")
                     success = notify_client_start()
                     if success:
-                        config_manager.Config.is_server_ready = True
-                        deleted_blacklist = cache_manager.blacklist_process(259200)
+                        get_config().is_server_ready = True
+                        deleted_blacklist = cache.blacklist_process(259200)
                         logger.debug(f"Processed get_blacklist command, deleted {deleted_blacklist} files")
 
                         logger.debug("Startup notification successful, starting periodic task and notifications...")
@@ -88,7 +101,7 @@ def start_background_task():
 
 def start_periodic_task():
     """Start periodic task and still_alive notifications."""
-    hath_config = config_manager.Config()
+    hath_config = get_config()
 
     def periodic_still_alive():
         counter = 1
@@ -101,24 +114,21 @@ def start_periodic_task():
                     continue
 
                 logger.info("Sending periodic still_alive notification...")
-                result = rpc_manager.call_rpc("still_alive", timeout=10)
-                logger.debug(
-                    "Still_alive notification sent successfully: %s",
-                    result.body_text or result.fail_code,
-                )
+                result = call_rpc("still_alive", timeout=10)
+                _log_rpc_result("still_alive", result)
 
                 # Every 540 iterations (approximately every 18 hours), run blacklist cleanup
                 if counter % 540 == 0:
-                    deleted_blacklist = cache_manager.blacklist_process(43200)
+                    deleted_blacklist = cache.blacklist_process(43200)
                     logger.debug(f"Processed get_blacklist command, deleted {deleted_blacklist} files")
                 counter += 1
 
                 # Every 5 iteration (10 minutes), check if disk and cache size
                 if counter % 5 == 0:
-                    if not storage_manager.is_disk_ok():
+                    if not storage.is_disk_ok():
                         sys.exit(0)
 
-                    cache_manager.check_cache_size()
+                    cache.check_cache_size()
 
             except Exception as e:
                 logger.error(f"Failed to send still_alive notification: {e}")
@@ -133,7 +143,7 @@ def start_periodic_task():
 
 def notify_client_stop():
     """Notify the server that the client is stopping."""
-    hath_config = config_manager.Config()
+    hath_config = get_config()
 
     try:
         if not hath_config.client_id or not hath_config.client_key:
@@ -142,17 +152,14 @@ def notify_client_stop():
 
         logger.info("Sending client_stop notification...")
 
-        if config_manager.Config.is_server_ready:
-            result = rpc_manager.call_rpc("client_stop", timeout=10)
-            logger.debug(
-                "Client_stop notification sent successfully: %s",
-                result.body_text or result.fail_code,
-            )
+        if get_config().is_server_ready:
+            result = call_rpc("client_stop", timeout=10)
+            _log_rpc_result("client_stop", result)
         else:
             logger.debug('Server is never ready. Skipping stop notification.')
 
         # Clean up config cache when shutting down
-        config_manager.remove_config()
+        remove_config()
 
         try:
             from hath.metrics import flush_metrics
@@ -172,7 +179,7 @@ def notify_client_stop():
             flush_metrics()
         except Exception:
             pass
-        config_manager.remove_config()
+        remove_config()
         db.cleanup_connections()
 
 
@@ -208,4 +215,18 @@ def setup_shutdown_handlers():
     atexit.register(atexit_handler)
 
     logger.debug("Shutdown handlers registered for graceful client_stop notification")
+
+
+def restart_gunicorn():
+    """Ask the Gunicorn master to reload workers after a certificate refresh."""
+    from hath.paths import get_config_dir
+
+    try:
+        pid_path = os.path.join(get_config_dir(), 'gunicorn.pid')
+        with open(pid_path, 'r') as f:
+            pid = int(f.read().strip())
+        logger.info(f'Sending SIGUSR2 to Gunicorn master process... PID: {pid}')
+        os.kill(pid, signal.SIGUSR2)
+    except Exception as e:
+        logger.error(f"Failed to restart Gunicorn: {e}")
 

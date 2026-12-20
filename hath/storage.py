@@ -2,7 +2,7 @@ import logging
 import os
 import shutil
 
-import config_manager
+from hath.config import get_config
 from hath.paths import get_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -16,12 +16,12 @@ def is_disk_ok():
     using the minimum threshold from hath_config (diskremaining_bytes).
     If not set, default to 1GB.
     '''
-    hath_config = config_manager.Config()
+    hath_config = get_config()
     if not hath_config:
         logger.error('hath_config not available for notification')
         return False
 
-    config_min_free = hath_config.config.get('diskremaining_bytes')
+    config_min_free = hath_config.server.get('diskremaining_bytes')
 
     try:
         min_free = int(config_min_free) if config_min_free is not None else DEFAULT_MIN_FREE_BYTES
