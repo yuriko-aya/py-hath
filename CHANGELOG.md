@@ -11,6 +11,10 @@
 - `/h/` serves local files, then promotes from S3, then fetches from the H@H origin
 - Cache validation, blacklist, and static-range deletes operate on S3 inventory
 
+### Fixed
+- `/h/` cache hits resolve the local cache path absolutely so Flask `send_file()` does not look under the package directory
+- A local cache file that disappears before serving is fetched from S3 or the H@H origin instead of returning HTTP 500
+
 ## 0.4.0
 
 ### Fixed
